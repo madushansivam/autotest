@@ -21,6 +21,17 @@ playwright-report/
 eval/reports/*.json
 eval/reports/*.md
 
+# Legacy pipeline snapshots generated at the repository root
+/generated-tests.json
+/playwright-scripts.json
+/site-map.json
+/test-results.json
+/todomvc-site-map.json
+
+# Local report/build caches
+.cache/
+.coverage
+
 # OS
 .DS_Store
 Thumbs.db

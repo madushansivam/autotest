@@ -1,0 +1,12 @@
+node_modules
+**/node_modules
+.git
+.env
+.env.*
+**/dist
+**/build
+*.db
+*.log
+playwright-report
+test-results
+npm-debug.log*
