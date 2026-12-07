@@ -13,21 +13,14 @@ import cors from 'cors';
 import { config } from './config';
 import applicationsRouter from './api/routes/applications';
 import runsRouter from './api/routes/runs';
+import { isOriginAllowed } from './lib/cors';
 
 const app = express();
 
 // ── CORS ──────────────────────────────────────────────────────────────────
-const allowedOrigins = [
-  'http://localhost:5173',
-  'http://localhost:4173',
-  // Add your production frontend URL here when deploying
-];
-
 app.use(cors({
   origin: (origin, callback) => {
-    // Allow requests with no origin (e.g. curl, Postman) in development
-    if (!origin || config.NODE_ENV === 'development') return callback(null, true);
-    if (allowedOrigins.includes(origin)) return callback(null, true);
+    if (isOriginAllowed(origin, config.CORS_ALLOWED_ORIGINS)) return callback(null, true);
     callback(new Error(`CORS: origin ${origin} not allowed`));
   },
   credentials: true,
