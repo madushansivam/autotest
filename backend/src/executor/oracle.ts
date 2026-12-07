@@ -20,9 +20,15 @@
 import sharp from 'sharp';
 import https from 'https';
 import http from 'http';
+import type { ClientRequest, IncomingMessage } from 'http';
+import { validateTargetUrl } from '../lib/ssrf-guard';
+import { config } from '../config';
 import type { OracleSignals, HttpStatusFlag } from './types';
 
 const DIFF_THRESHOLD = 10; // Hamming distance: 0–64. >10 = flagged as changed.
+const MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT_MS = 5_000;
+const MAX_REDIRECTS = 3;
 
 // ── dHash (difference hash) implementation ─────────────────────────────────
 
@@ -56,17 +62,87 @@ function hammingDistance(a: string, b: string): number {
   return dist;
 }
 
-/** Downloads an image from a URL into a Buffer. */
-function downloadImage(url: string): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const get = url.startsWith('https') ? https.get : http.get;
-    get(url, (res) => {
+type HttpGet = (url: string, callback: (res: IncomingMessage) => void) => ClientRequest;
+
+interface DownloadDependencies {
+  httpGet?: HttpGet;
+  httpsGet?: HttpGet;
+  validateUrl?: typeof validateTargetUrl;
+}
+
+/** Downloads an image from a validated URL into a bounded Buffer. */
+export async function downloadImage(
+  initialUrl: string,
+  dependencies: DownloadDependencies = {}
+): Promise<Buffer> {
+  const httpGet = dependencies.httpGet ?? http.get.bind(http) as HttpGet;
+  const httpsGet = dependencies.httpsGet ?? https.get.bind(https) as HttpGet;
+  const validateUrl = dependencies.validateUrl ?? validateTargetUrl;
+  let url = initialUrl;
+
+  for (let redirectCount = 0; redirectCount <= MAX_REDIRECTS; redirectCount++) {
+    await validateUrl(url, config.INTERNAL_DOMAIN_BLOCKLIST);
+    const parsed = new URL(url);
+    const get = parsed.protocol === 'https:' ? httpsGet : httpGet;
+
+    const response = await new Promise<IncomingMessage>((resolve, reject) => {
+      const request = get(url, resolve);
+      request.setTimeout(DOWNLOAD_TIMEOUT_MS, () => {
+        request.destroy(new Error(`Screenshot download timed out after ${DOWNLOAD_TIMEOUT_MS}ms`));
+      });
+      request.on('error', reject);
+    });
+
+    const status = response.statusCode ?? 0;
+    if ([301, 302, 303, 307, 308].includes(status)) {
+      const location = response.headers.location;
+      if (!location) throw new Error(`Screenshot download redirect ${status} has no Location header`);
+      if (redirectCount === MAX_REDIRECTS) throw new Error('Screenshot download exceeded redirect limit');
+      url = new URL(location, url).toString();
+      response.resume();
+      continue;
+    }
+
+    if (status < 200 || status >= 300) {
+      response.resume();
+      throw new Error(`Screenshot download failed with HTTP status ${status}`);
+    }
+
+    const declaredLength = Number(response.headers['content-length'] ?? 0);
+    if (declaredLength > MAX_SCREENSHOT_BYTES) {
+      response.resume();
+      throw new Error(`Screenshot exceeds ${MAX_SCREENSHOT_BYTES}-byte size limit`);
+    }
+
+    return await new Promise<Buffer>((resolve, reject) => {
       const chunks: Buffer[] = [];
-      res.on('data', (chunk: Buffer) => chunks.push(chunk));
-      res.on('end', () => resolve(Buffer.concat(chunks)));
-      res.on('error', reject);
-    }).on('error', reject);
-  });
+      let totalBytes = 0;
+      const timeout = setTimeout(() => {
+        response.destroy(new Error(`Screenshot download timed out after ${DOWNLOAD_TIMEOUT_MS}ms`));
+        reject(new Error(`Screenshot download timed out after ${DOWNLOAD_TIMEOUT_MS}ms`));
+      }, DOWNLOAD_TIMEOUT_MS);
+
+      response.on('data', (chunk: Buffer) => {
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_SCREENSHOT_BYTES) {
+          clearTimeout(timeout);
+          response.destroy(new Error(`Screenshot exceeds ${MAX_SCREENSHOT_BYTES}-byte size limit`));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      response.on('end', () => {
+        clearTimeout(timeout);
+        resolve(Buffer.concat(chunks));
+      });
+      response.on('error', (error) => {
+        clearTimeout(timeout);
+        reject(error);
+      });
+    });
+  }
+
+  throw new Error('Screenshot download exceeded redirect limit');
 }
 
 /**
