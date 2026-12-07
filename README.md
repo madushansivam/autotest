@@ -7,6 +7,18 @@ dashboard — without the user writing a single line of test code.
 
 Built as a final-year university project. The pipeline runs today.
 
+## Repository map & status
+
+| Area | What it is | How to run | Status |
+|---|---|---|---|
+| Root `server.js`, `run-pipeline.js`, `public/` | Legacy local prototype using SQLite and a vanilla dashboard. | `cp .env.example .env`, install Chromium, then `node server.js`; open `http://localhost:3000`. | Working local prototype; unauthenticated and intended for loopback/single-user use. |
+| `backend/` + `supabase/` | TypeScript/Express rebuild with Supabase persistence, JWT auth, SSRF validation, oracle signals, and Playwright execution. | Configure the backend variables, apply Supabase migrations, then `npm run build --workspace=backend` and `npm run start --workspace=backend`. | Compiles and has passing unit tests; requires a configured Supabase project, storage bucket, Hugging Face access, and Chromium for end-to-end runs. |
+| `frontend/` | React/Vite dashboard for the TypeScript rebuild. | `npm run dev --workspace=frontend` or `npm run build --workspace=frontend`. | Builds independently; expects the backend at `http://localhost:3001` in development. |
+| `eval/` | Fixture-based evaluation harness for the TypeScript pipeline. | `npm run eval:run` after configuring the rebuild dependencies. | Design/evaluation harness; not run against third-party sites in this repository workflow. |
+| `tools/`, `examples/` | Historical report tooling and curated legacy output snapshots. | Not part of the product runtime. | Provenance material only. |
+
+The two product paths are intentionally kept distinct in this repository. New deployment work should target the TypeScript rebuild; the root prototype remains as historical working-system code.
+
 ## 📄 Final Year Project Report
 
 Full written report covering the project's design, methodology, and evaluation:
@@ -16,7 +28,7 @@ Full written report covering the project's design, methodology, and evaluation:
 
 ## Quick Start
 
-### Prerequisites
+### Prerequisites — legacy prototype
 
 - Node.js ≥ 18
 - A HuggingFace account (free) — get an API token at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens)
@@ -26,7 +38,7 @@ Full written report covering the project's design, methodology, and evaluation:
 npx playwright install chromium
 ```
 
-### Install and run
+### Install and run — legacy prototype
 
 ```bash
 git clone https://github.com/madushansivam/autotest.git
@@ -34,7 +46,7 @@ cd autotest
 npm install
 
 cp .env.example .env
-# Open .env and set:  HUGGINGFACE_API_KEY=hf_your_token_here
+# Open .env and set: HUGGINGFACE_API_KEY=hf_your_token_here
 
 node server.js
 ```
@@ -46,6 +58,24 @@ Open **http://localhost:3000** — paste any public URL, click Run.
 The dashboard shows each generated test case, its result (pass / fail / crash /
 skipped), the failure category if it failed, and the generated Playwright script
 that was executed.
+
+### Install and run — TypeScript rebuild
+
+The rebuild requires a Supabase project with both migrations under `supabase/migrations/` applied, a `screenshots` Storage bucket, a Hugging Face API key, and the variables documented in `.env.example`. It has separate backend and frontend processes:
+
+```bash
+npm ci --ignore-scripts
+npx playwright install chromium
+
+# Terminal 1
+npm run build --workspace=backend
+npm run start --workspace=backend
+
+# Terminal 2
+npm run dev --workspace=frontend
+```
+
+The backend listens on port 3001 by default and exposes `/health`, `/api/applications`, and `/api/runs`. The React dashboard runs on port 5173 and requires a Supabase user session. This path is build- and unit-test-verified, but has not been verified end-to-end against live Supabase/Hugging Face infrastructure in this repository workflow.
 
 ---
 
@@ -98,8 +128,10 @@ autotest/
 ├── generate-playwright-scripts.js Standalone dev script: LLM script generation
 ├── run-tests.js                   Standalone dev script: execute a script batch
 ├── import-to-db.js                Utility: import a completed run from JSON files
-└── test-hf-api.js                 Utility: smoke-test your HuggingFace API key
+└── test-hf-api.js                Utility: smoke-test your HuggingFace API key
 ```
+
+Historical report-generation scripts are under `tools/`. Curated legacy JSON outputs are under `examples/` with provenance notes; they are not build inputs.
 
 The standalone scripts in the root were the development stepping stones — each one
 was used independently to build and verify a stage of the pipeline before everything
